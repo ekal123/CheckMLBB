@@ -1,0 +1,183 @@
+<!doctype html>
+
+<html lang="ms">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MLBB Account Lookup - ID sahaja</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#06b6d4;--muted:#94a3b8;--glass:rgba(255,255,255,0.03)}
+    *{box-sizing:border-box;font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial}
+    body{margin:0;background:linear-gradient(180deg,#071029 0%, #071726 100%);color:#e6eef8;padding:28px}
+    .container{max-width:980px;margin:0 auto}
+    header{display:flex;align-items:center;gap:16px;margin-bottom:18px}
+    h1{font-size:20px;margin:0}.card{background:var(--card);border-radius:12px;padding:18px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+form{display:flex;gap:10px;flex-wrap:wrap}
+input,select,button,textarea{padding:10px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:var(--glass);color:inherit}
+input::placeholder{color:var(--muted)}
+button{cursor:pointer;border:none;background:linear-gradient(90deg,var(--accent),#60a5fa);color:#021124;font-weight:600}
+.result{margin-top:14px}
+.row{display:flex;gap:12px;flex-wrap:wrap}
+.field{flex:1 1 240px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:8px}
+.label{font-size:12px;color:var(--muted);margin-bottom:6px}
+.value{font-size:16px;font-weight:600;word-break:break-word}
+.small{font-size:13px;color:var(--muted)}
+
+.hint{margin-top:10px;color:var(--muted);font-size:13px}
+.error{color:#ff7b7b}
+.controls{display:flex;gap:8px;align-items:center;margin-top:8px}
+pre{background:rgba(255,255,255,0.02);padding:12px;border-radius:8px;overflow:auto}
+.meta{display:flex;gap:12px;align-items:center;margin-top:10px}
+
+footer{margin-top:18px;text-align:center;color:var(--muted);font-size:13px}
+
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>MLBB Account Lookup — ID sahaja</h1>
+      <div class="small">Masukkan **Player ID** sahaja. Sistem akan cari di semua server dan paparkan semua rekod yang sepadan.</div>
+    </header><div class="card">
+  <form id="lookupForm">
+    <input id="playerId" placeholder="Contoh: 123456789 (masukkan ID sahaja)" required autocomplete="off" />
+    <button type="submit">Cari</button>
+    <button id="btnClear" type="button">Kosongkan</button>
+  </form>
+
+  <div id="status" class="hint">Sumber data: <span id="dbUrl">https://raw.githubusercontent.com/ekal123/DbWebBug/refs/heads/main/users.json</span></div>
+
+  <div class="result" id="result" aria-live="polite"></div>
+
+  <div class="meta">
+    <button id="btnShowRaw" type="button">Tunjuk Raw DB</button>
+    <button id="btnDownload" type="button">Muat Turun JSON Padanan</button>
+    <div class="small" id="matchesInfo"></div>
+  </div>
+
+  <div id="rawContainer" style="margin-top:12px;display:none;">
+    <pre id="rawJson" style="max-height:280px"></pre>
+  </div>
+
+</div>
+
+<footer>
+  Nota: Frontend ini hanya membaca fail JSON awam. Untuk integrasi rasmi dengan MLBB perlukan API rasmi dan kebenaran.
+</footer>
+
+  </div>  <script>
+    const DB_URL = 'https://raw.githubusercontent.com/ekal123/DbWebBug/refs/heads/main/users.json';
+
+    const form = document.getElementById('lookupForm');
+    const playerIdInput = document.getElementById('playerId');
+    const resultEl = document.getElementById('result');
+    const dbUrlEl = document.getElementById('dbUrl');
+    const btnClear = document.getElementById('btnClear');
+    const btnShowRaw = document.getElementById('btnShowRaw');
+    const rawContainer = document.getElementById('rawContainer');
+    const rawJsonEl = document.getElementById('rawJson');
+    const matchesInfo = document.getElementById('matchesInfo');
+    const btnDownload = document.getElementById('btnDownload');
+
+    dbUrlEl.textContent = DB_URL;
+
+    function formatField(k,v){
+      return `<div class="field"><div class="label">${k}</div><div class="value">${v === undefined || v === null || v === '' ? '-' : String(v)}</div></div>`;
+    }
+
+    function renderAccountCard(acc){
+      // build a card showing all keys present in the record
+      const keys = Object.keys(acc || {}).sort();
+      if(!keys.length) return '<div class="error">Rekod kosong.</div>';
+      return `<div class="row" style="margin-bottom:8px">${keys.map(k=>formatField(k, acc[k])).join('')}</div>`;
+    }
+
+    async function fetchDB(){
+      try{
+        const res = await fetch(DB_URL, {cache: 'no-store'});
+        if(!res.ok) throw new Error('Gagal memuatkan DB: '+res.status);
+        const json = await res.json();
+        if(Array.isArray(json)) return json;
+        if(typeof json === 'object'){
+          if(json.users && Array.isArray(json.users)) return json.users;
+          if(json.data && Array.isArray(json.data)) return json.data;
+          return Object.values(json);
+        }
+        return [];
+      }catch(e){
+        console.warn('Fetch DB failed:', e);
+        // fallback minimal data so UI remains usable
+        return [
+          {id: '123456789', name: 'ContohPlayer', server: '1', bind: 'Google', level: 30, rank: 'Legend', note: 'Contoh data temp'},
+          {id: '987654321', name: 'PlayerDua', server: '2', bind: 'Email', level: 15, rank: 'Epic', note: 'Data fallback'}
+        ];
+      }
+    }
+
+    let DB_CACHE = null;
+
+    async function ensureDB(){
+      if(DB_CACHE) return DB_CACHE;
+      resultEl.innerHTML = '<div class="small">Memuatkan pangkalan data...</div>';
+      DB_CACHE = await fetchDB();
+      return DB_CACHE;
+    }
+
+    function findMatches(db, id){
+      const idStr = String(id).trim();
+      const matches = [];
+      for(const item of db){
+        // possible id keys
+        const possibleId = item.id || item.playerId || item.pid || item.player_id || item.uid || '';
+        if(!possibleId) continue;
+        if(String(possibleId).trim() === idStr) matches.push(item);
+      }
+      return matches;
+    }
+
+    form.addEventListener('submit', async (ev) =>{
+      ev.preventDefault();
+      const id = playerIdInput.value.trim();
+      if(!id){ resultEl.innerHTML = '<div class="error">Sila masukkan Player ID.</div>'; return; }
+
+      const db = await ensureDB();
+      const matches = findMatches(db, id);
+
+      matchesInfo.textContent = matches.length ? `${matches.length} rekod ditemui` : 'Tiada rekod ditemui';
+
+      if(matches.length === 0){
+        resultEl.innerHTML = '<div class="error">Akaun tidak ditemui.</div>';
+      } else {
+        // show each matching record as a card
+        resultEl.innerHTML = matches.map((m,i)=>`<div style="border-radius:10px;padding:10px;margin-bottom:8px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));"><div class="small">Rekod ${i+1}</div>${renderAccountCard(m)}</div>`).join('');
+      }
+
+      // update raw JSON area with matches for download
+      rawJsonEl.textContent = JSON.stringify(matches, null, 2);
+    });
+
+    btnClear.addEventListener('click', ()=>{
+      playerIdInput.value=''; resultEl.innerHTML=''; rawJsonEl.textContent=''; matchesInfo.textContent=''; rawContainer.style.display='none';
+    });
+
+    btnShowRaw.addEventListener('click', ()=>{
+      rawContainer.style.display = rawContainer.style.display === 'none' ? 'block' : 'none';
+    });
+
+    btnDownload.addEventListener('click', ()=>{
+      try{
+        const data = rawJsonEl.textContent || '[]';
+        const blob = new Blob([data], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `mlbb_matches_${Date.now()}.json`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      }catch(e){ alert('Gagal muat turun: '+e.message); }
+    });
+
+    // allow pressing Enter anywhere to submit
+    playerIdInput.addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter') form.requestSubmit();
+    });
+
+  </script></body>
+</html>
